@@ -2,6 +2,8 @@ package config
 
 import (
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -111,5 +113,22 @@ func TestLoadRejectsInvalidValues(t *testing.T) {
 				t.Fatal("Load() error = nil, want validation error")
 			}
 		})
+	}
+}
+
+func TestLoadDotEnvDoesNotOverrideExistingEnv(t *testing.T) {
+	dir := t.TempDir()
+	envPath := filepath.Join(dir, ".env")
+	content := "# comment\nAPP_ENV=production\nDATABASE_URL=postgres://u:p@localhost:5432/db\nJWT_SECRET='0123456789abcdef0123456789abcdef'\n"
+	if err := os.WriteFile(envPath, []byte(content), 0o600); err != nil {
+		t.Fatalf("write .env: %v", err)
+	}
+
+	t.Setenv("APP_ENV", "development")
+	if err := loadDotEnv(envPath); err != nil {
+		t.Fatalf("loadDotEnv() error = %v", err)
+	}
+	if got := os.Getenv("APP_ENV"); got != "development" {
+		t.Fatalf("APP_ENV = %q, want development (existing env must win)", got)
 	}
 }
