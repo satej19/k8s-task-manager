@@ -24,6 +24,11 @@ func Connect(ctx context.Context, cfg config.Config) (*DB, error) {
 	return open(ctx, cfg, "")
 }
 
+// ConnectWithSearchPath opens a pool pinned to a specific PostgreSQL schema (useful for isolated integration tests).
+func ConnectWithSearchPath(ctx context.Context, cfg config.Config, searchPath string) (*DB, error) {
+	return open(ctx, cfg, searchPath)
+}
+
 func open(ctx context.Context, cfg config.Config, searchPath string) (*DB, error) {
 	if searchPath != "" && !schemaName.MatchString(searchPath) {
 		return nil, fmt.Errorf("invalid search path %q", searchPath)

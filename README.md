@@ -1,29 +1,28 @@
 # k8s-task-manager
 
-Task management REST API written in Go. The process serves health checks, opens a PostgreSQL pool, and applies SQL migrations before it listens. Authentication and task routes are not implemented yet.
+Production-oriented Task Management REST API written in Go using Gin, PostgreSQL (`pgx`), JWT authentication, `bcrypt` password hashing, and `slog` structured logging.
 
 ## Architecture
 
-Requests enter through Gin in `cmd/api`. That process loads configuration, connects to PostgreSQL, applies migrations, and then serves HTTP. Handlers translate HTTP into use cases. Services will own business rules. Repositories will use the pool in `internal/database`. `slog` writes structured logs.
+The application follows clean architecture with dependency injection from `cmd/api/main.go` inward:
 
-```
-cmd/api                 process entrypoint, pool, migrations, graceful shutdown
-internal/handler        HTTP routing and JSON responses
-internal/middleware     request id, access log, panic recovery
-internal/config         environment configuration
-internal/database       pgx pool, transactions, migration runner
+```text
+cmd/api                 process entrypoint, config, pool, migrations, graceful shutdown
+internal/handler        HTTP routing, request binding, JSON responses, centralized error mapping
+internal/middleware     request id, access logging, panic recovery, JWT auth, error response helpers
+internal/service        business logic, authorization scoping, JWT token management
+internal/repository     PostgreSQL persistence with parameterized pgx queries
+internal/model          domain models and sentinel errors
+internal/validator      shared request and domain input validation
+internal/database       pgxpool setup, transaction helper, embedded SQL migration runner
+internal/config         environment-based configuration and validation
 migrations              versioned SQL embedded in the binary
-internal/service        application use cases (next phases)
-internal/repository     persistence (next phases)
-internal/model          domain types (next phases)
-internal/validator      request validation (next phases)
+tests                   end-to-end integration tests against PostgreSQL
 ```
 
-Dependencies are constructed in `cmd/api` and passed inward.
+## Project Structure
 
-## Project structure
-
-```
+```text
 cmd/api/main.go
 internal/config/
 internal/database/
@@ -39,35 +38,35 @@ tests/
 
 ## Setup
 
-Requires Go 1.25 and PostgreSQL 14 or newer. `gen_random_uuid()` comes from the server, so pgcrypto is not required.
+Requires Go 1.25+ and PostgreSQL 14+ (`gen_random_uuid()` is built into PostgreSQL 13+).
 
 ```bash
 go mod download
-go test ./...
+go test -race ./...
 go build -o bin/api ./cmd/api
 ```
 
-## Environment variables
+## Environment Variables
 
-Copy `.env.example` and export the values in your shell. The process does not load `.env` files itself.
+Copy `.env.example` and export the variables in your shell (the binary reads directly from the process environment):
 
 | Variable | Default | Purpose |
 |---|---|---|
 | `APP_ENV` | `development` | `development`, `test`, or `production` |
-| `HTTP_ADDR` | `:8080` | Listen address |
+| `HTTP_ADDR` | `:8080` | HTTP listen address |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, or `error` |
-| `DATABASE_URL` | required | PostgreSQL URL. The password is not written to logs. |
-| `DB_MAX_CONNS` | `10` | Pool size, from 1 to 100 |
-| `DB_MIN_CONNS` | `1` | Idle connections kept open, from 0 to `DB_MAX_CONNS` |
-| `DB_MAX_CONN_LIFETIME` | `30m` | Maximum age of a pooled connection |
-| `DB_MAX_CONN_IDLE_TIME` | `5m` | Maximum idle time of a pooled connection |
-| `DB_CONNECT_TIMEOUT` | `5s` | How long startup waits for the first connection |
+| `DATABASE_URL` | required | PostgreSQL connection URL (credentials are never logged) |
+| `DB_MAX_CONNS` | `10` | Pool max connections (`1`–`100`) |
+| `DB_MIN_CONNS` | `1` | Pool min idle connections (`0`–`DB_MAX_CONNS`) |
+| `DB_MAX_CONN_LIFETIME` | `30m` | Maximum connection lifetime |
+| `DB_MAX_CONN_IDLE_TIME` | `5m` | Maximum idle connection time |
+| `DB_CONNECT_TIMEOUT` | `5s` | Startup connection timeout |
+| `JWT_SECRET` | required | HMAC-SHA256 signing secret (min 32 chars in `production`) |
+| `JWT_TTL` | `24h` | JWT expiration duration |
 
-`development` and `test` log text. `production` logs JSON.
+`development` and `test` emit text logs; `production` emits JSON logs.
 
-## Database setup
-
-Create a database the API can own:
+## Database Setup
 
 ```sql
 CREATE USER task_app WITH PASSWORD 'change-me';
@@ -76,85 +75,112 @@ CREATE DATABASE task_manager OWNER task_app;
 
 ```bash
 export DATABASE_URL='postgres://task_app:change-me@localhost:5432/task_manager?sslmode=disable'
+export JWT_SECRET='replace-with-a-32-byte-random-secret'
 ```
 
-Migrations run when the process starts, before it listens. Each file in `migrations/` is applied in version order inside a transaction. Applied versions and SHA-256 checksums are stored in `schema_migrations`. Startup fails if an applied file changes or if a recorded version is missing from the binary. The runner takes a Postgres advisory lock so two processes do not migrate at the same time.
+Migrations in `migrations/` run automatically on startup before the HTTP server begins listening.
 
-### Tables
+## API Documentation
 
-`users`
+### Health
+- `GET /healthz` — Liveness probe (`200 OK`)
+- `GET /readyz` — Readiness probe checking PostgreSQL connectivity (`200 OK` or `503 Service Unavailable`)
 
-| Column | Notes |
-|---|---|
-| `id` | UUID primary key, `gen_random_uuid()` |
-| `email` | unique case-insensitively |
-| `password_hash` | stored for a later authentication phase |
-| `created_at`, `updated_at` | `updated_at` is set by a trigger |
+### Authentication
+- `POST /api/v1/auth/register` — Register a user (`201 Created`, `400`, `409`)
+- `POST /api/v1/auth/login` — Authenticate and receive a JWT (`200 OK`, `400`, `401`)
 
-`tasks`
+### Tasks (Requires `Authorization: Bearer <token>`)
+Users can only read, update, and delete their own tasks.
 
-| Column | Notes |
-|---|---|
-| `id` | UUID primary key |
-| `user_id` | foreign key to `users`, `ON DELETE CASCADE` |
-| `title` | 1–200 characters |
-| `description` | up to 5000 characters, default empty |
-| `status` | `todo`, `in_progress`, or `done` |
-| `priority` | `low`, `medium`, or `high` |
-| `due_date` | optional timestamp |
-| `created_at`, `updated_at` | `updated_at` is set by a trigger |
+- `POST /api/v1/tasks` — Create a task (`status` defaults to `todo`, `priority` defaults to `medium`)
+- `GET /api/v1/tasks` — List tasks with optional query params:
+  - `status`: `todo`, `in_progress`, `done`
+  - `priority`: `low`, `medium`, `high`
+  - `q`: case-insensitive search across `title` and `description`
+  - `page`: page number (default `1`)
+  - `limit`: page size (`1`–`100`, default `20`)
+  - `sort_by`: `created_at` (default), `updated_at`, `due_date`, `priority`, `status`, `title`
+  - `sort_order`: `desc` (default), `asc`
+- `GET /api/v1/tasks/:id` — Get a task by UUID (`200 OK`, `400`, `404`)
+- `PUT /api/v1/tasks/:id` — Update a task (`200 OK`, `400`, `404`)
+- `DELETE /api/v1/tasks/:id` — Delete a task (`204 No Content`, `400`, `404`)
 
-Indexes cover `tasks.user_id`, `(user_id, status)`, `(user_id, due_date)`, and `(user_id, created_at DESC)`.
+### Example Requests & Responses
 
-## Run
-
+Register:
 ```bash
-go run ./cmd/api
+curl -s -X POST http://localhost:8080/api/v1/auth/register \
+  -H "Content-Type: application/json" \
+  -d '{"email":"alice@example.com","password":"strongpassword123"}'
 ```
 
+Response (`201 Created`):
+```json
+{
+  "user": {
+    "id": "550e8400-e29b-41d4-a716-446655440000",
+    "email": "alice@example.com",
+    "created_at": "2026-12-17T09:00:00Z",
+    "updated_at": "2026-12-17T09:00:00Z"
+  },
+  "token": "<jwt-token>"
+}
+```
+
+Create task:
 ```bash
-curl -sS localhost:8080/healthz
-curl -sS localhost:8080/readyz
+curl -s -X POST http://localhost:8080/api/v1/tasks \
+  -H "Authorization: Bearer <jwt-token>" \
+  -H "Content-Type: application/json" \
+  -d '{"title":"Deploy API","description":"Prepare container image","priority":"high"}'
 ```
 
-`GET /healthz` reports that the process is alive and does not check PostgreSQL.
-
-`GET /readyz` pings the pool. The internal error stays in the log.
-
+Response (`201 Created`):
 ```json
-{"status":"ok"}
+{
+  "id": "11111111-1111-1111-1111-111111111111",
+  "user_id": "550e8400-e29b-41d4-a716-446655440000",
+  "title": "Deploy API",
+  "description": "Prepare container image",
+  "status": "todo",
+  "priority": "high",
+  "due_date": null,
+  "created_at": "2026-12-17T09:01:00Z",
+  "updated_at": "2026-12-17T09:01:00Z"
+}
 ```
 
+List tasks:
+```bash
+curl -s "http://localhost:8080/api/v1/tasks?status=todo&priority=high&page=1&limit=10" \
+  -H "Authorization: Bearer <jwt-token>"
+```
+
+Error response format:
 ```json
-{"status":"ready","checks":[{"name":"postgres","status":"up"}]}
+{
+  "error": {
+    "code": "validation_error",
+    "message": "title must be between 1 and 200 characters"
+  }
+}
 ```
-
-Unknown routes:
-
-```json
-{"error":{"code":"not_found","message":"route not found"}}
-```
-
-Stop the process with Ctrl+C. The server stops accepting connections, waits up to 10 seconds for in-flight requests, and then closes the pool.
 
 ## Testing
 
+Run all unit tests with race detection:
 ```bash
-go test ./...
+go test -race ./...
 ```
 
-Unit tests always run. The database integration test skips unless `TEST_DATABASE_URL` is set. It creates a private schema and drops it afterward.
-
+Run static analysis:
 ```bash
-TEST_DATABASE_URL='postgres://task_app:change-me@localhost:5432/task_manager?sslmode=disable' go test ./...
+go vet ./...
 ```
 
-`tests/` is reserved for later end-to-end tests.
-
-## Not implemented yet
-
-- Registration, login, bcrypt, and JWT
-- Task CRUD, filtering, sorting, and pagination
-- Request-body validation
-
-Authentication and task routes are not served yet.
+Run PostgreSQL integration tests (requires a running PostgreSQL instance):
+```bash
+TEST_DATABASE_URL='postgres://task_app:change-me@localhost:5432/task_manager?sslmode=disable' \
+  go test -race -v ./internal/database/... ./tests/...
+```

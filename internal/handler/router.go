@@ -12,7 +12,9 @@ import (
 
 // RouterDeps holds optional service dependencies for the HTTP router.
 type RouterDeps struct {
-	Auth *service.AuthService
+	Auth   *service.AuthService
+	Tasks  *service.TaskService
+	Tokens middleware.TokenVerifier
 }
 
 // NewRouter builds the HTTP router. checks are readiness probes.
@@ -35,12 +37,23 @@ func NewRouterWithDeps(logger *slog.Logger, deps RouterDeps, checks ...Check) *g
 	engine.GET("/healthz", health.live)
 	engine.GET("/readyz", health.ready)
 
-	if deps.Auth != nil {
+	if deps.Auth != nil || (deps.Tasks != nil && deps.Tokens != nil) {
 		v1 := engine.Group("/api/v1")
-		authHandler := newAuthHandler(deps.Auth, logger)
-		authGroup := v1.Group("/auth")
-		authGroup.POST("/register", authHandler.register)
-		authGroup.POST("/login", authHandler.login)
+		if deps.Auth != nil {
+			authHandler := newAuthHandler(deps.Auth, logger)
+			authGroup := v1.Group("/auth")
+			authGroup.POST("/register", authHandler.register)
+			authGroup.POST("/login", authHandler.login)
+		}
+		if deps.Tasks != nil && deps.Tokens != nil {
+			taskHandler := newTaskHandler(deps.Tasks, logger)
+			tasksGroup := v1.Group("/tasks", middleware.Auth(deps.Tokens))
+			tasksGroup.POST("", taskHandler.create)
+			tasksGroup.GET("", taskHandler.list)
+			tasksGroup.GET("/:id", taskHandler.getByID)
+			tasksGroup.PUT("/:id", taskHandler.update)
+			tasksGroup.DELETE("/:id", taskHandler.delete)
+		}
 	}
 
 	engine.NoRoute(func(c *gin.Context) {

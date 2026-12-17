@@ -1,13 +1,11 @@
 package handler
 
 import (
-	"errors"
 	"log/slog"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
 	"github.com/satej19/k8s-task-manager/internal/middleware"
-	"github.com/satej19/k8s-task-manager/internal/model"
 	"github.com/satej19/k8s-task-manager/internal/service"
 )
 
@@ -38,16 +36,7 @@ func (h *AuthHandler) register(c *gin.Context) {
 
 	res, err := h.auth.Register(c.Request.Context(), req.Email, req.Password)
 	if err != nil {
-		var valErr service.ValidationError
-		switch {
-		case errors.As(err, &valErr):
-			middleware.WriteError(c, http.StatusBadRequest, "validation_error", valErr.Message)
-		case errors.Is(err, model.ErrEmailTaken):
-			middleware.WriteError(c, http.StatusConflict, "conflict", "email already registered")
-		default:
-			h.logger.Error("register user", "error", err)
-			middleware.WriteInternalError(c)
-		}
+		writeServiceError(c, h.logger, "register user", err)
 		return
 	}
 
@@ -63,12 +52,7 @@ func (h *AuthHandler) login(c *gin.Context) {
 
 	res, err := h.auth.Login(c.Request.Context(), req.Email, req.Password)
 	if err != nil {
-		if errors.Is(err, service.ErrInvalidCredentials) {
-			middleware.WriteError(c, http.StatusUnauthorized, "unauthorized", "invalid email or password")
-			return
-		}
-		h.logger.Error("login user", "error", err)
-		middleware.WriteInternalError(c)
+		writeServiceError(c, h.logger, "login user", err)
 		return
 	}
 

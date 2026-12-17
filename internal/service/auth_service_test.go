@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/satej19/k8s-task-manager/internal/model"
+	"github.com/satej19/k8s-task-manager/internal/validator"
 )
 
 type stubUserRepo struct {
@@ -147,9 +148,9 @@ func TestAuthServiceValidation(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			_, err := svc.Register(ctx, tt.email, tt.password)
-			var valErr ValidationError
+			var valErr validator.ValidationError
 			if !errors.As(err, &valErr) {
-				t.Fatalf("Register() error = %v, want ValidationError", err)
+				t.Fatalf("Register() error = %v, want validator.ValidationError", err)
 			}
 		})
 	}

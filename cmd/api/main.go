@@ -61,10 +61,16 @@ func run(cfg config.Config, logger *slog.Logger) error {
 	}
 	userRepo := repository.NewPostgresUserRepository(db.Pool())
 	authService := service.NewAuthService(userRepo, tokenManager)
+	taskRepo := repository.NewPostgresTaskRepository(db.Pool())
+	taskService := service.NewTaskService(taskRepo)
 
 	srv := &http.Server{
-		Addr:    cfg.HTTPAddr,
-		Handler: handler.NewRouterWithDeps(logger, handler.RouterDeps{Auth: authService}, handler.Check{Name: "postgres", Func: db.Ping}),
+		Addr: cfg.HTTPAddr,
+		Handler: handler.NewRouterWithDeps(logger, handler.RouterDeps{
+			Auth:   authService,
+			Tasks:  taskService,
+			Tokens: tokenManager,
+		}, handler.Check{Name: "postgres", Func: db.Ping}),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      15 * time.Second,
