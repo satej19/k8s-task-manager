@@ -74,11 +74,14 @@ func TestAuthEndpoints(t *testing.T) {
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("register status = %d, want %d (body: %s)", rec.Code, http.StatusCreated, rec.Body.String())
 	}
-	var regRes service.AuthResult
+	var regRes struct {
+		Message string             `json:"message"`
+		Data    service.AuthResult `json:"data"`
+	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &regRes); err != nil {
 		t.Fatalf("decode register body: %v", err)
 	}
-	if regRes.Token == "" || regRes.User.Email != "user@example.com" {
+	if regRes.Message != "user registered successfully" || regRes.Data.Token == "" || regRes.Data.User.Email != "user@example.com" {
 		t.Fatalf("unexpected register response: %+v", regRes)
 	}
 

@@ -1,0 +1,11 @@
+.git
+.gitignore
+.env
+.env.*
+!.env.example
+.claude
+.cursor
+bin/
+coverage.out
+*.md
+tests/

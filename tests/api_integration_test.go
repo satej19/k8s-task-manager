@@ -112,8 +112,8 @@ func TestAPIEndToEndWithPostgres(t *testing.T) {
 	}
 
 	rec = doRequest(router, http.MethodDelete, "/api/v1/tasks/"+created.ID, regRes.Token, "")
-	if rec.Code != http.StatusNoContent {
-		t.Fatalf("delete status = %d, want 204", rec.Code)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("delete status = %d, want 200", rec.Code)
 	}
 }
 
@@ -140,11 +140,14 @@ func doJSON[T any](t *testing.T, router http.Handler, method, path, token, body 
 	if rec.Code != wantStatus {
 		t.Fatalf("%s %s status = %d, want %d (body: %s)", method, path, rec.Code, wantStatus, rec.Body.String())
 	}
-	var out T
-	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+	var env struct {
+		Message string `json:"message"`
+		Data    T      `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil {
 		t.Fatalf("decode %s %s: %v", method, path, err)
 	}
-	return out
+	return env.Data
 }
 
 func randomSchema(t *testing.T) string {

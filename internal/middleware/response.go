@@ -6,6 +6,20 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// SuccessResponse is the JSON body for successful API responses.
+type SuccessResponse struct {
+	Message string `json:"message"`
+	Data    any    `json:"data,omitempty"`
+}
+
+// WriteSuccess sends a JSON success response with a message and optional data payload.
+func WriteSuccess(c *gin.Context, status int, message string, data any) {
+	c.JSON(status, SuccessResponse{
+		Message: message,
+		Data:    data,
+	})
+}
+
 // ErrorResponse is the JSON body for failed requests.
 type ErrorResponse struct {
 	Error APIError `json:"error"`

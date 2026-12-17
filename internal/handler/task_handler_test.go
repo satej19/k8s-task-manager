@@ -122,9 +122,16 @@ func TestTaskEndpoints(t *testing.T) {
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create status = %d, want 201 (body: %s)", rec.Code, rec.Body.String())
 	}
-	var created model.Task
-	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
+	var createdEnv struct {
+		Message string     `json:"message"`
+		Data    model.Task `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &createdEnv); err != nil {
 		t.Fatalf("decode task: %v", err)
+	}
+	created := createdEnv.Data
+	if createdEnv.Message != "task created successfully" {
+		t.Fatalf("create message = %q, want task created successfully", createdEnv.Message)
 	}
 
 	// 3. List tasks with filter (200).
@@ -135,12 +142,16 @@ func TestTaskEndpoints(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("list status = %d, want 200", rec.Code)
 	}
-	var listRes model.TaskListResult
-	if err := json.Unmarshal(rec.Body.Bytes(), &listRes); err != nil {
+	var listEnv struct {
+		Message string               `json:"message"`
+		Data    model.TaskListResult `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &listEnv); err != nil {
 		t.Fatalf("decode list: %v", err)
 	}
-	if listRes.Total != 1 || len(listRes.Tasks) != 1 {
-		t.Fatalf("unexpected list: %+v", listRes)
+	listRes := listEnv.Data
+	if listEnv.Message != "tasks retrieved successfully" || listRes.Total != 1 || len(listRes.Tasks) != 1 {
+		t.Fatalf("unexpected list: %+v", listEnv)
 	}
 
 	// 4. Cross-user GET returns 404.
@@ -162,13 +173,13 @@ func TestTaskEndpoints(t *testing.T) {
 		t.Fatalf("update status = %d, want 200 (body: %s)", rec.Code, rec.Body.String())
 	}
 
-	// 6. Delete task (204) and subsequent GET returns 404.
+	// 6. Delete task (200) and subsequent GET returns 404.
 	req = httptest.NewRequest(http.MethodDelete, "/api/v1/tasks/"+created.ID, nil)
 	req.Header.Set("Authorization", "Bearer "+tokenA)
 	rec = httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
-	if rec.Code != http.StatusNoContent {
-		t.Fatalf("delete status = %d, want 204", rec.Code)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("delete status = %d, want 200", rec.Code)
 	}
 
 	req = httptest.NewRequest(http.MethodGet, "/api/v1/tasks/"+created.ID, nil)

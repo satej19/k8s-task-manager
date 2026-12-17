@@ -40,7 +40,7 @@ func (h *AuthHandler) register(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusCreated, res)
+	middleware.WriteSuccess(c, http.StatusCreated, "user registered successfully", res)
 }
 
 func (h *AuthHandler) login(c *gin.Context) {
@@ -56,5 +56,5 @@ func (h *AuthHandler) login(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, res)
+	middleware.WriteSuccess(c, http.StatusOK, "login successful", res)
 }

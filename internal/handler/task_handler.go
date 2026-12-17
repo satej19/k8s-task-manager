@@ -66,7 +66,7 @@ func (h *TaskHandler) create(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusCreated, task)
+	middleware.WriteSuccess(c, http.StatusCreated, "task created successfully", task)
 }
 
 func (h *TaskHandler) list(c *gin.Context) {
@@ -99,7 +99,7 @@ func (h *TaskHandler) list(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, res)
+	middleware.WriteSuccess(c, http.StatusOK, "tasks retrieved successfully", res)
 }
 
 func (h *TaskHandler) getByID(c *gin.Context) {
@@ -115,7 +115,7 @@ func (h *TaskHandler) getByID(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, task)
+	middleware.WriteSuccess(c, http.StatusOK, "task retrieved successfully", task)
 }
 
 func (h *TaskHandler) update(c *gin.Context) {
@@ -143,7 +143,7 @@ func (h *TaskHandler) update(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, task)
+	middleware.WriteSuccess(c, http.StatusOK, "task updated successfully", task)
 }
 
 func (h *TaskHandler) delete(c *gin.Context) {
@@ -158,7 +158,7 @@ func (h *TaskHandler) delete(c *gin.Context) {
 		return
 	}
 
-	c.Status(http.StatusNoContent)
+	middleware.WriteSuccess(c, http.StatusOK, "task deleted successfully", nil)
 }
 
 func parseOptionalIntQuery(c *gin.Context, key string) (int, bool) {
