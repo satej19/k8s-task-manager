@@ -7,11 +7,21 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/satej19/k8s-task-manager/internal/middleware"
+	"github.com/satej19/k8s-task-manager/internal/service"
 )
 
-// NewRouter builds the HTTP router. checks are readiness probes; pass none
-// until dependencies such as PostgreSQL are wired.
+// RouterDeps holds optional service dependencies for the HTTP router.
+type RouterDeps struct {
+	Auth *service.AuthService
+}
+
+// NewRouter builds the HTTP router. checks are readiness probes.
 func NewRouter(logger *slog.Logger, checks ...Check) *gin.Engine {
+	return NewRouterWithDeps(logger, RouterDeps{}, checks...)
+}
+
+// NewRouterWithDeps builds the HTTP router with service dependencies and readiness probes.
+func NewRouterWithDeps(logger *slog.Logger, deps RouterDeps, checks ...Check) *gin.Engine {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -24,6 +34,14 @@ func NewRouter(logger *slog.Logger, checks ...Check) *gin.Engine {
 	health := newHealthHandler(logger, checks)
 	engine.GET("/healthz", health.live)
 	engine.GET("/readyz", health.ready)
+
+	if deps.Auth != nil {
+		v1 := engine.Group("/api/v1")
+		authHandler := newAuthHandler(deps.Auth, logger)
+		authGroup := v1.Group("/auth")
+		authGroup.POST("/register", authHandler.register)
+		authGroup.POST("/login", authHandler.login)
+	}
 
 	engine.NoRoute(func(c *gin.Context) {
 		middleware.WriteError(c, http.StatusNotFound, "not_found", "route not found")

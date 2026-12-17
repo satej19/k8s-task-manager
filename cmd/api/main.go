@@ -12,7 +12,11 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/satej19/k8s-task-manager/internal/config"
+	"github.com/satej19/k8s-task-manager/internal/database"
 	"github.com/satej19/k8s-task-manager/internal/handler"
+	"github.com/satej19/k8s-task-manager/internal/repository"
+	"github.com/satej19/k8s-task-manager/internal/service"
+	"github.com/satej19/k8s-task-manager/migrations"
 )
 
 const shutdownTimeout = 10 * time.Second
@@ -34,9 +38,33 @@ func run(cfg config.Config, logger *slog.Logger) error {
 	// slog writes the access log. Release mode stops Gin's debug route printer.
 	gin.SetMode(gin.ReleaseMode)
 
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	connectCtx, cancelConnect := context.WithTimeout(ctx, cfg.DBConnectTimeout)
+	db, err := database.Connect(connectCtx, cfg)
+	cancelConnect()
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+
+	applied, err := db.Migrate(ctx, migrations.FS)
+	if err != nil {
+		return err
+	}
+	logger.Info("database ready", "target", cfg.DatabaseTarget(), "applied_migrations", applied)
+
+	tokenManager, err := service.NewTokenManager(cfg.JWTSecret, cfg.JWTTTL)
+	if err != nil {
+		return err
+	}
+	userRepo := repository.NewPostgresUserRepository(db.Pool())
+	authService := service.NewAuthService(userRepo, tokenManager)
+
 	srv := &http.Server{
-		Addr:              cfg.HTTPAddr,
-		Handler:           handler.NewRouter(logger),
+		Addr:    cfg.HTTPAddr,
+		Handler: handler.NewRouterWithDeps(logger, handler.RouterDeps{Auth: authService}, handler.Check{Name: "postgres", Func: db.Ping}),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      15 * time.Second,
@@ -50,9 +78,6 @@ func run(cfg config.Config, logger *slog.Logger) error {
 			errCh <- err
 		}
 	}()
-
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
 
 	select {
 	case err := <-errCh:
